@@ -73,7 +73,7 @@ td input{min-height:38px!important;width:70px!important;padding:4px 6px!importan
 </head>
 <body>
 <header>
-  <h1>📝 Chấm phiếu HĐTN-HN 12 <small style="font-weight:400;font-size:13px;color:var(--mute)">· bản 6 (19/12)</small></h1>
+  <h1>📝 Chấm phiếu HĐTN-HN 12 <small style="font-weight:400;font-size:13px;color:var(--mute)">· bản 7 (19/12)</small></h1>
   <nav role="tablist" aria-label="Chức năng">
     <button role="tab" data-tab="cham" aria-selected="true">📷 Chấm</button>
     <button role="tab" data-tab="dapan" aria-selected="false">🔑 Đáp án</button>
@@ -278,9 +278,9 @@ function boxMean(I,w,h,x,y,half){
   if(x1<=x0||y1<=y0) return 255;
   return (I[y1*W+x1]-I[y0*W+x1]-I[y1*W+x0]+I[y0*W+x0])/((x1-x0)*(y1-y0));
 }
-function binarize(g,w,h,I,half){
-  const b=new Uint8Array(w*h);
-  for(let y=0;y<h;y++) for(let x=0;x<w;x++){ const i=y*w+x; if(g[i]<boxMean(I,w,h,x,y,half)*0.75) b[i]=1; }
+function binarize(g,w,h,I,half,f){
+  f=f||0.75; const b=new Uint8Array(w*h);
+  for(let y=0;y<h;y++) for(let x=0;x<w;x++){ const i=y*w+x; if(g[i]<boxMean(I,w,h,x,y,half)*f) b[i]=1; }
   return b;
 }
 function erode(b,w,h,e){
@@ -333,7 +333,7 @@ const EV_OK=0.012;
 const TUNE={kmin:0.5,rmin:0.68,keep4:24,iso:0.05,line:0.15,fill:0.12};   // ngưỡng cỡ ô góc (đã dò bằng ảnh thử)
 // Tên góc còn thiếu, theo vị trí trên ảnh/màn hình (không theo chiều phiếu)
 function missName(L){ const c=L.img.reduce((a,p)=>[a[0]+p[0]/4,a[1]+p[1]/4],[0,0]); return (L.D[1]<c[1]?"trên ":"dưới ")+(L.D[0]<c[0]?"trái":"phải"); }
-const NEED_HIT=28, NEED_STABLE=3;   // thấy ≥28/40 ô tròn mẫu đúng chỗ, giữ yên 3 khung hình liên tiếp (ảnh chụp sẽ kiểm lại ở độ nét cao)
+const NEED_HIT=28, NEED_STABLE=1;   // thấy ≥28/40 ô tròn mẫu đúng chỗ → chụp NGAY khung hình đó (không bắt giữ yên, đỡ rung tay)
 // Chọn 4 ô góc + chiều phiếu: tổ hợp nào có nhiều ô tròn in sẵn đúng chỗ nhất
 // Đánh giá một bộ 4 điểm (theo thứ tự bất kỳ) làm 4 góc phiếu: thử 4 chiều, giữ chiều có nhiều ô tròn in sẵn đúng chỗ nhất
 function evalQuad(G,pts,best,nGuess){
@@ -400,12 +400,17 @@ function isoDark(G,b,q){ const side=Math.sqrt(q.n), r1=side*0.85, r2=side*1.6; l
 function detectSheet(G){
   G.I=integral(G.g,G.w,G.h);
   const s0=Math.min(G.w,G.h)/PAGE.w*0.85;
-  const b=binarize(G.g,G.w,G.h,G.I,Math.max(10,Math.round(s0*40)));
-  ER=Math.max(1,Math.round(s0*1.3));
-  G.sq=findSquares(erode(b,G.w,G.h,ER),G.w,G.h);
-  // Ô góc đứng riêng, quanh nó là giấy trắng; ô tròn đã tô thì sát các vòng tròn, chữ số → đo độ "trống" quanh từng ô
-  G.sq.sort((a,b)=>b.n-a.n).forEach((q,i)=>{ q.iso=i<20?isoDark(G,b,q):1; });
-  return locateSheet(G);
+  const pass=(half,f)=>{ const b=binarize(G.g,G.w,G.h,G.I,half,f);
+    ER=Math.max(1,Math.round(s0*1.3));
+    G.sq=findSquares(erode(b,G.w,G.h,ER),G.w,G.h);
+    // Ô góc đứng riêng, quanh nó là giấy trắng; ô tròn đã tô thì sát các vòng tròn, chữ số → đo độ "trống" quanh từng ô
+    G.sq.sort((a,b)=>b.n-a.n).forEach((q,i)=>{ q.iso=i<20?isoDark(G,b,q):1; });
+    return locateSheet(G); };
+  let L=pass(Math.max(10,Math.round(s0*40)),0.75);
+  if(!L||L.n3){ // lần 2: cửa sổ nhỏ hơn (ô góc in xám nằm sát mép bàn tối hay bị lẫn) và nhận ô hơi nhạt hơn
+    const sq1=G.sq, L2=pass(Math.max(6,Math.round(s0*16)),0.8);
+    if(L2&&(!L||!L2.n3||L2.hit>L.hit)) L=L2; else G.sq=sq1; }
+  return L;
 }
 // Căn từng khối: dò lệch (±6pt) sao cho các vòng tròn in sẵn khớp nhất
 function blockShift(G,loc,pts,st){
@@ -431,36 +436,41 @@ function lineScore(G,H,s,x0,y0,x1,y1,N){
     const p=proj(H,x,y), bg=boxMean(G.I,G.w,G.h,Math.round(p[0]),Math.round(p[1]),Math.max(2,Math.round(5*s)));
     sc+=Math.max(0,Math.min(0.35,(bg-mn)/Math.max(bg,1))); }
   return sc/N; }
-function frameAlign(G,H,s,F){
+function frameAlign(G,H,s,F,st){
+  st=st||0.5;
   const [X0,Y0,X1,Y1]=F; let dyB=0,bB=-1; const scB=[],scX=[];
-  for(let d=-24;d<=24;d+=0.5){ const v=lineScore(G,H,s,X0+4,Y1+d,X1-4,Y1+d)-0.002*Math.abs(d); scB.push(v); if(v>bB){bB=v;dyB=d;} }
+  for(let d=-24;d<=24;d+=st){ const v=lineScore(G,H,s,X0+4,Y1+d,X1-4,Y1+d)-0.002*Math.abs(d); scB.push(v); if(v>bB){bB=v;dyB=d;} }
   let dx=0,bX=-1;
   // cạnh trái VÀ cạnh phải phải cùng là nét kẻ (khung bên cạnh chỉ cách 3–7pt, không được bắt nhầm)
-  for(let d=-14;d<=14;d+=0.5){ const v=Math.min(lineScore(G,H,s,X0+d,Y0+dyB+6,X0+d,Y1+dyB-6),lineScore(G,H,s,X1+d,Y0+dyB+6,X1+d,Y1+dyB-6))-0.002*Math.abs(d); scX.push(v); if(v>bX){bX=v;dx=d;} }
+  for(let d=-14;d<=14;d+=st){ const v=Math.min(lineScore(G,H,s,X0+d,Y0+dyB+6,X0+d,Y1+dyB-6),lineScore(G,H,s,X1+d,Y0+dyB+6,X1+d,Y1+dyB-6))-0.002*Math.abs(d); scX.push(v); if(v>bX){bX=v;dx=d;} }
   const med=a=>{ const b=a.slice().sort((x,y)=>x-y); return Math.max(0.005,b[b.length>>1]); };
   let dyT=dyB,bT=-1;
-  for(let d=dyB-7;d<=dyB+7;d+=0.5){ const v=lineScore(G,H,s,X0+dx+4,Y0+d,X1+dx-4,Y0+d); if(v>bT){bT=v;dyT=d;} }
+  for(let d=dyB-7;d<=dyB+7;d+=st){ const v=lineScore(G,H,s,X0+dx+4,Y0+d,X1+dx-4,Y0+d); if(v>bT){bT=v;dyT=d;} }
   return {dx,dyT,dyB,sB:bB,sX:bX,sT:bT,rB:bB/med(scB),rX:bX/med(scX),F};
 }
 // Toạ độ ô sau khi căn theo khung (nội suy theo chiều dọc: phiếu cong thì trên/dưới lệch khác nhau)
 const fMap=(A,m)=>{ const t=(m[1]-A.F[1])/(A.F[3]-A.F[1]); return [m[0]+A.dx,m[1]+A.dyT+(A.dyB-A.dyT)*t]; };
-function rowRefine(G,H,s,pts){ // dò thêm ±3pt cho cả hàng 4 ô
+function rowRefine(G,H,s,pts,st){
+  st=st||0.5; // dò thêm ±3pt cho cả hàng 4 ô
   const rs=R*s; let best=[0,0],bv=Infinity;
-  for(let dy=-4;dy<=4;dy+=0.5) for(let dx=-4;dx<=4;dx+=0.5){ let v=0; for(const m of pts) v+=ringGray(G,proj(H,m[0]+dx,m[1]+dy),rs); v+=pts.length*0.5*(Math.abs(dx)+Math.abs(dy)); if(v<bv){bv=v;best=[dx,dy];} }
+  for(let dy=-4;dy<=4;dy+=st) for(let dx=-4;dx<=4;dx+=st){ let v=0; for(const m of pts) v+=ringGray(G,proj(H,m[0]+dx,m[1]+dy),rs); v+=pts.length*0.5*(Math.abs(dx)+Math.abs(dy)); if(v<bv){bv=v;best=[dx,dy];} }
   return best; }
 // Căn toàn phiếu với một bộ 4 góc đã sắp thứ tự; trả về hàm toạ độ + độ khớp (tỉ lệ ô tròn thấy được viền)
-function alignSheet(G,img){
+function alignSheet(G,img,quick){
   const H=homography(CORNERS,img); if(!H) return null;
   const s=((dist(img[0],img[1])+dist(img[3],img[2]))/2/CW+(dist(img[0],img[3])+dist(img[1],img[2]))/2/CH)/2;
   // Mỗi khối: thấy rõ khung viền (cạnh dưới + 2 cạnh bên) thì căn theo khung — không nhầm hàng dù phiếu cong lệch xa;
   // khung mờ, không rõ thì căn theo ô tròn quanh chỗ chuẩn (±8pt) như cũ
-  const A={}, FA={}; for(const bl of BLOCKS) FA[bl.id]=frameAlign(G,H,s,FRAMES[bl.id]);
+  const A={}, FA={}; for(const bl of BLOCKS) FA[bl.id]=frameAlign(G,H,s,FRAMES[bl.id],quick?1:0.5);
   const strong=a=>(a.sB>=TUNE.line&&a.sX>=TUNE.line)||(a.sB>=0.04&&a.sX>=0.04&&a.rB>=2.5&&a.rX>=2.5);
   // Soát: tỉ lệ ô tròn của khối nằm đúng trên vòng in sẵn (cho mỗi ô dò thêm ±3pt như bước tinh chỉnh hàng)
   const ringOK=m=>{ const pa=proj(H,m[0],m[1]), pb=proj(H,m[0]+9.3,m[1]+8); const bg=boxMean(G.I,G.w,G.h,Math.round(pa[0]),Math.round(pa[1]),Math.round(14*s));
     return (ringGray(G,pb,R*s)-ringGray(G,pa,R*s))/Math.max(bg,1)>EV_OK; };
-  const blockFit=(pts,a)=>{ let ok=0; for(const m of pts){ const q=fMap(a,m); let hit=false;
-      for(const d of [[0,0],[0,-2.5],[0,2.5],[-2.5,0],[2.5,0]]) if(ringOK([q[0]+d[0],q[1]+d[1]])){ hit=true; break; } if(hit) ok++; } return ok/pts.length; };
+  const blockFit=(pts,a)=>{ let ok=0,rowMin=4,row=0; pts.forEach((m,i)=>{ const q=fMap(a,m); let hit=false;
+      for(const d of [[0,0],[0,-2.5],[0,2.5],[-2.5,0],[2.5,0]]) if(ringOK([q[0]+d[0],q[1]+d[1]])){ hit=true; break; } if(hit){ ok++; row++; }
+      if(i%4===3){ rowMin=Math.min(rowMin,row); row=0; } });
+    // lệch nguyên 1 hàng thì hàng đầu hoặc cuối nằm ngoài vòng in sẵn → phạt nặng
+    return rowMin>=2?ok/pts.length:ok/pts.length-0.3; };
   const cx=F=>(F[0]+F[2])/2;
   // khung chỉ đáng tin khi vừa rõ nét vừa đặt ô tròn đúng vào vòng in sẵn
   const good=BLOCKS.filter(bl=>{ const fa=FA[bl.id]; if(!strong(fa)) return false; fa.via="khung"; fa.fit=blockFit(bl.pts,fa); return fa.fit>=0.85; }).map(bl=>FA[bl.id]);
@@ -480,16 +490,18 @@ function alignSheet(G,img){
   for(let q=0;q<NQ;q++) rows.push(["c"+(1+Math.floor(q/8)),MC[q],"mc",q]);
   for(let d=0;d<10;d++){ rows.push(["sbd",SBD.map(c=>c[d]),"sbd",d]); rows.push(["made",MADE.map(c=>c[d]),"made",d]); }
   const P={mc:[],sbd:[],made:[]}; let hit=0,n=0;
-  for(const [id,pts,kind,i] of rows){ const a=pts.map(m=>fMap(A[id],m)); const r=rowRefine(G,H,s,a);
+  for(const [id,pts,kind,i] of rows){ const a=pts.map(m=>fMap(A[id],m)); const r=rowRefine(G,H,s,a,quick?1:0.5);
     const fin=a.map(m=>[m[0]+r[0],m[1]+r[1]]); P[kind][i]=fin;
     for(const m of fin){ n++; const pa=proj(H,m[0],m[1]), pb=proj(H,m[0]+9.3,m[1]+8); const bg=boxMean(G.I,G.w,G.h,Math.round(pa[0]),Math.round(pa[1]),Math.round(14*s));
       if((ringGray(G,pb,R*s)-ringGray(G,pa,R*s))/Math.max(bg,1)>EV_OK) hit++; } }
   const lines=Object.values(A).map(a=>a.sB);
-  return {H,s,A,P,q:hit/n,lineMin:Math.min(...lines),img};
+  const fitMin=Math.min(...Object.values(A).map(a=>a.fit??1));
+  return {H,s,A,P,q:hit/n,fitMin,lineMin:Math.min(...lines),img};
 }
 // Thử chiều phiếu theo 4 góc tìm được (chiều máy chọn trước), giữ chiều có nhiều ô tròn khớp nhất
-function bestAlign(G,loc){
-  let best=null; for(let r=0;r<4;r++){ const img=[0,1,2,3].map(i=>loc.img[(i+r)%4]); const a=alignSheet(G,img);
+function bestAlign(G,loc,quick){
+  // quick (camera đang ngắm): bước dò thô hơn, chỉ thử chiều máy chọn và chiều ngược 180°
+  let best=null; for(const r of quick?[0,2]:[0,1,2,3]){ const img=[0,1,2,3].map(i=>loc.img[(i+r)%4]); const a=alignSheet(G,img,quick);
     if(a&&(!best||a.q>best.q)) best=a; if(r===0&&best&&best.q>=0.85) break; }
   return best; }
 // Độ tối bên trong ô tròn (0 = trắng, 1 = đen) so với nền giấy
@@ -514,6 +526,8 @@ function recognize(im){
   if(loc&&loc.n3) throw Object.assign(new Error("Chỉ thấy 3/4 ô vuông đen — góc "+missName(loc)+" của ảnh bị che, bị tối hoặc nằm ngoài ảnh. Sếp chụp lại cho thấy rõ đủ 4 góc."),{G,loc:null});
   const al=loc?bestAlign(G,loc):null;
   if(!al||al.q<0.7) throw Object.assign(new Error("Không tìm thấy phiếu (cần thấy rõ 4 ô đen ở góc). Sếp chụp lại: phiếu nằm trọn trong ảnh, thấy đủ 4 ô đen ở góc, đủ sáng, không bị che, không nhàu. Ô khoanh cam trên ảnh là các ô đen máy thấy được."),{G,loc});
+  // có khối ô căn chưa khớp (ảnh mờ, thiếu nét) → dễ đọc lệch hàng: không chấm, bảo chụp lại
+  if(al.fitMin<0.75) throw Object.assign(new Error("Ảnh chưa đủ nét để đọc chắc từng hàng ô. Sếp chụp lại: đưa máy gần hơn cho phiếu đầy khung, giữ máy 1 giây cho nét, đủ sáng."),{code:"blur"});
   // Căn theo khung viền in sẵn của từng khối (bù phiếu cong, giấy không phẳng), rồi tinh chỉnh từng hàng ô
   Object.assign(loc,{H:al.H,s:al.s,img:al.img,hit:Math.round(al.q*40)});
   const POS={mc:(q,k)=>al.P.mc[q][k], sbd:(i,d)=>al.P.sbd[d][i], made:(i,d)=>al.P.made[d][i]};
@@ -870,9 +884,13 @@ function videoBox(){ const v=$("vid"), r=$("camView").getBoundingClientRect(), v
   const k=Math.min(r.width/vw,r.height/vh); return {k,ox:(r.width-vw*k)/2,oy:(r.height-vh*k)/2,cw:r.width,ch:r.height}; }
 function liveTick(){
   if(!CAM.stream) return; const v=$("vid");
-  if(v.readyState>=2&&v.videoWidth&&!CAM.busy){ const G=toGray(v,1000); let loc=null; try{ loc=detectSheet(G);
+  if(v.readyState>=2&&v.videoWidth&&!CAM.busy){
+    // chép khung hình hiện tại ra canvas: máy phân tích và (nếu khớp) lưu đúng khung hình này, không phải khung hình sau
+    const F=CAM.frame||(CAM.frame=document.createElement("canvas")); if(F.width!==v.videoWidth||F.height!==v.videoHeight){ F.width=v.videoWidth; F.height=v.videoHeight; }
+    F.getContext("2d").drawImage(v,0,0);
+    const G=toGray(F,1000); let loc=null; try{ loc=detectSheet(G);
       // phiếu thật hay cong, ô tròn lệch khỏi chỗ chuẩn → căn theo khung viền rồi mới báo khớp
-      if(loc&&!loc.n3&&loc.hit<NEED_HIT){ const a=bestAlign(G,loc); if(a&&a.q>=0.8){ loc.H=a.H; loc.s=a.s; loc.al=a; loc.hit=Math.max(loc.hit,Math.round(a.q*40)); } }
+      if(loc&&!loc.n3&&loc.hit<NEED_HIT){ const a=bestAlign(G,loc,true); if(a&&a.q>=0.8&&a.fitMin>=0.8){ loc.H=a.H; loc.s=a.s; loc.al=a; loc.hit=Math.max(loc.hit,Math.round(a.q*40)); } }
     }catch(e){} drawLive(G,loc); }
   CAM.timer=setTimeout(liveTick,60);
 }
@@ -883,8 +901,8 @@ function drawLive(G,loc){
   const f=$("vid").videoWidth/G.w, S=p=>[B.ox+p[0]*f*B.k,B.oy+p[1]*f*B.k], msg=$("camMsg");
   const good=loc&&!loc.n3&&loc.hit>=NEED_HIT;
   // Khung hướng dẫn: 4 góc chữ L to — đặt 4 ô đen vào đúng 4 góc này
-  const ar=CW/CH; let gh=B.ch*0.78, gw=gh*ar; if(gw>B.cw*0.9){ gw=B.cw*0.9; gh=gw/ar; }
-  const gx=(B.cw-gw)/2, gy=(B.ch-gh)/2, GUIDE=[[gx,gy],[gx+gw,gy],[gx+gw,gy+gh],[gx,gy+gh]], L=Math.min(gw,gh)*0.12;
+  const ar=CW/CH; let gh=B.ch*0.94, gw=gh*ar; if(gw>B.cw*0.96){ gw=B.cw*0.96; gh=gw/ar; }   // khung to gần sát mép: đưa máy gần cho phiếu chiếm gần hết màn hình
+  const gx=(B.cw-gw)/2, gy=(B.ch-gh)/2, GUIDE=[[gx,gy],[gx+gw,gy],[gx+gw,gy+gh],[gx,gy+gh]], L=Math.min(gw,gh)*0.2;
   const bracket=(p,i,col,lw)=>{ const sx=i===1||i===2?-1:1, sy=i>=2?-1:1; x.strokeStyle=col; x.lineWidth=lw;
     x.beginPath(); x.moveTo(p[0]+sx*L,p[1]); x.lineTo(p[0],p[1]); x.lineTo(p[0],p[1]+sy*L); x.stroke(); };
   if(!loc||loc.hit<16){
@@ -893,22 +911,24 @@ function drawLive(G,loc){
     const minS=4, maxS=G.w*0.09, NAME=["trên trái","trên phải","dưới phải","dưới trái"], miss=[];
     GUIDE.forEach((gp,i)=>{ const q0=toG(gp); let best=null,bd=rad;
       for(const q of (G.sq||[])){ const sz=Math.sqrt(q.n); if(sz<minS||sz>maxS) continue; const d=Math.hypot(q.cx-q0[0],q.cy-q0[1]); if(d<bd){ bd=d; best=q; } }
-      if(best){ const p=S([best.cx,best.cy]), r=Math.sqrt(best.n)*f*B.k*0.8+8; x.strokeStyle="#22c55e"; x.lineWidth=4; x.strokeRect(p[0]-r,p[1]-r,2*r,2*r); bracket(gp,i,"#22c55e",6); }
-      else{ bracket(gp,i,"#ef4444",6); miss.push(NAME[i]); } });
+      if(best){ const p=S([best.cx,best.cy]), r=Math.sqrt(best.n)*f*B.k*1.6+18; x.strokeStyle="#22c55e"; x.lineWidth=5; x.strokeRect(p[0]-r,p[1]-r,2*r,2*r); bracket(gp,i,"#22c55e",8); }
+      else{ bracket(gp,i,"#ef4444",8); miss.push(NAME[i]); }
+      // ô đích to ở góc khung: chỗ cần đưa ô vuông đen vào
+      const T=L*0.55, sx=i===1||i===2?-1:1, sy=i>=2?-1:1; x.fillStyle=best?"rgba(34,197,94,.18)":"rgba(239,68,68,.15)"; x.fillRect(gp[0]+(sx>0?0:-T),gp[1]+(sy>0?0:-T),T,T); });
     x.strokeStyle="rgba(255,255,255,.6)"; x.lineWidth=1.5; x.setLineDash([8,8]); x.strokeRect(gx,gy,gw,gh); x.setLineDash([]);
-    msg.textContent=miss.length===4?"Đặt 4 ô vuông đen của phiếu vào 4 góc chữ L":miss.length?"Đã thấy "+(4-miss.length)+"/4 góc — chưa thấy góc "+miss.join(", "):"Đã thấy 4 góc — giữ thẳng máy, đủ sáng…";
+    msg.textContent=miss.length===4?"Đưa máy gần cho phiếu đầy khung — chỉ cần thấy đủ 4 ô vuông đen, không cần trùng khít chữ L":miss.length?"Đã thấy "+(4-miss.length)+"/4 góc — chưa thấy góc "+miss.join(", "):"Đã thấy 4 góc — giữ thẳng máy, đủ sáng…";
     msg.className="camMsg"; CAM.stable=0; CAM.last=null; return;
   }
   if(loc.n3){
     const C3=CORNERS.map(p=>S(proj(loc.H,p[0],p[1])));
     x.lineWidth=3; x.strokeStyle="#facc15"; x.setLineDash([10,6]); x.beginPath(); C3.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1])); x.closePath(); x.stroke(); x.setLineDash([]);
-    const sz3=MK*loc.s*f*B.k*0.75+8, Dp=S(loc.D); C3.forEach(p=>{ const miss=dist(p,Dp)<2; x.lineWidth=4; x.strokeStyle=miss?"#ef4444":"#22c55e"; x.strokeRect(p[0]-sz3,p[1]-sz3,2*sz3,2*sz3); });
+    const sz3=MK*loc.s*f*B.k*1.6+18, Dp=S(loc.D); C3.forEach(p=>{ const miss=dist(p,Dp)<2; x.lineWidth=4; x.strokeStyle=miss?"#ef4444":"#22c55e"; x.strokeRect(p[0]-sz3,p[1]-sz3,2*sz3,2*sz3); });
     msg.textContent="Thấy 3/4 góc — góc "+missName(loc)+" bị che, tối hoặc ra ngoài khung (ô đỏ)"; msg.className="camMsg"; CAM.stable=0; CAM.last=null; return;
   }
   const col=good?"#22c55e":"#facc15";
   const C=CORNERS.map(p=>S(proj(loc.H,p[0],p[1])));
   x.lineWidth=3; x.strokeStyle=col; x.beginPath(); C.forEach((p,i)=>i?x.lineTo(p[0],p[1]):x.moveTo(p[0],p[1])); x.closePath(); x.stroke();
-  const sz=MK*loc.s*f*B.k*0.75+6; x.lineWidth=4; C.forEach(p=>x.strokeRect(p[0]-sz,p[1]-sz,2*sz,2*sz));
+  const sz=MK*loc.s*f*B.k*1.6+18; x.lineWidth=5; C.forEach(p=>x.strokeRect(p[0]-sz,p[1]-sz,2*sz,2*sz));
   // chấm các ô tròn mẫu: xanh = thấy đúng chỗ, đỏ = chưa thấy
   const SMP=loc.al?[...loc.al.P.mc[0],...loc.al.P.mc[7],...loc.al.P.mc[8],...loc.al.P.mc[15],...loc.al.P.mc[16],...loc.al.P.mc[23],...loc.al.P.sbd[0],...loc.al.P.sbd[9],...loc.al.P.made[0],...loc.al.P.made[9]]:SAMPLE;
   for(const m of SMP){ const pi=proj(loc.H,m[0],m[1]), ok=loc.al?true:ringEv(G,loc.H,loc.s,m)>EV_OK, p=S(pi);
@@ -916,14 +936,15 @@ function drawLive(G,loc){
   const pts=CORNERS.map(p=>proj(loc.H,p[0],p[1]));
   const still=CAM.last&&pts.every((p,i)=>dist(p,CAM.last[i])<G.w*0.012); CAM.last=pts;
   if(!good){ CAM.stable=0; msg.textContent="Thấy "+loc.hit+"/40 ô mẫu — đưa máy thẳng, gần hơn, đủ sáng"; msg.className="camMsg"; return; }
-  CAM.stable=still?CAM.stable+1:0;
-  if($("autoShot").checked){ msg.textContent=CAM.stable>=NEED_STABLE?"Đang chụp…":"✔ Đã khớp — giữ yên máy ("+Math.min(CAM.stable,NEED_STABLE)+"/"+NEED_STABLE+")"; msg.className="camMsg ok";
-    if(CAM.stable>=NEED_STABLE) shoot(); }
+  CAM.stable++;
+  if($("autoShot").checked){ msg.textContent="✔ Đã khớp — đang chụp…"; msg.className="camMsg ok";
+    if(CAM.stable>=NEED_STABLE) shoot(true); }
   else{ msg.textContent="✔ Đã khớp — bấm nút tròn để chụp"; msg.className="camMsg ok"; }
 }
-function shoot(){
+function shoot(fromMatch){
   if(!CAM.stream||CAM.busy) return; CAM.busy=true;
-  const v=$("vid"), c=document.createElement("canvas"); c.width=v.videoWidth; c.height=v.videoHeight; c.getContext("2d").drawImage(v,0,0);
+  const v=$("vid"), c=document.createElement("canvas"), src=fromMatch===true&&CAM.frame?CAM.frame:v;
+  c.width=src.width||v.videoWidth; c.height=src.height||v.videoHeight; c.getContext("2d").drawImage(src,0,0);
   try{ navigator.vibrate&&navigator.vibrate(80); }catch(e){}
   closeCam(); processSource(async()=>c);
 }
